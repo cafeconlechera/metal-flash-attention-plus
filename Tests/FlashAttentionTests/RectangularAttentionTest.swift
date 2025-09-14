@@ -1,5 +1,5 @@
-import XCTest
 import FlashAttention
+import XCTest
 
 final class RectangularAttentionTest: XCTestCase {
   // Tests random permutations of transpose state and input/output sequence
@@ -10,17 +10,18 @@ final class RectangularAttentionTest: XCTestCase {
       randomVecFloat = randomVecFloat * randomVecFloat * randomVecFloat
       var randomInts = SIMD2<Int>(randomVecFloat * SIMD2(128, 128))
       randomInts.replace(with: .one, where: randomInts .== .zero)
-      
+
       var matrixDimensions = (
         row: UInt32(randomInts[0]),
         column: UInt32.zero,
-        head: UInt16(randomInts[1]))
+        head: UInt16(randomInts[1])
+      )
       if Float.random(in: 0..<1) < 0.5 {
         matrixDimensions.column = UInt32.random(in: 1...10)
       } else {
         matrixDimensions.column = UInt32.random(in: 10...128)
       }
-      
+
       var descriptor = AttentionDescriptor()
       descriptor.lowPrecisionInputs = Bool.random()
       descriptor.lowPrecisionIntermediates = Bool.random()
@@ -29,7 +30,8 @@ final class RectangularAttentionTest: XCTestCase {
         Q: Bool.random(),
         K: Bool.random(),
         V: Bool.random(),
-        O: Bool.random())
+        O: Bool.random()
+      )
       runCorrectnessTest(descriptor: descriptor)
     }
   }
@@ -39,20 +41,21 @@ final class RectangularAttentionTest: XCTestCase {
 private func runCorrectnessTest(descriptor: AttentionDescriptor) {
   // Check that all properties of the descriptor have been set.
   guard let matrixDimensions = descriptor.matrixDimensions,
-        let transposeState = descriptor.transposeState else {
+    let transposeState = descriptor.transposeState
+  else {
     fatalError("Descriptor was incomplete.")
   }
-  
+
   var networkDesc = NetworkDescriptor()
   networkDesc.rowDimension = Int(matrixDimensions.row)
   networkDesc.columnDimension = Int(matrixDimensions.column)
   networkDesc.headDimension = Int(matrixDimensions.head)
   let network = Network(descriptor: networkDesc)
-  
+
   // MARK: - Kernels
-  
+
   let attentionDesc = descriptor
-  
+
   func createKernel(type: AttentionKernelType) -> AttentionKernel {
     let attentionKernelDesc = attentionDesc.kernelDescriptor(type: type)
     let attentionKernel = AttentionKernel(descriptor: attentionKernelDesc)
@@ -61,17 +64,17 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
   let kernelForward = createKernel(type: .forward)
   let kernelBackwardQuery = createKernel(type: .backwardQuery)
   let kernelBackwardKeyValue = createKernel(type: .backwardKeyValue)
-  
+
   func createPipeline(kernel: AttentionKernel) -> MTLComputePipelineState {
     let device = MTLContext.global.device
     let source = kernel.createSource()
     let library = try! device.makeLibrary(source: source, options: nil)
-    
+
     let functionConstants = MTLFunctionConstantValues()
     attentionDesc.setFunctionConstants(functionConstants)
     let function = try! library.makeFunction(
       name: "attention", constantValues: functionConstants)
-    
+
     // A critical part of the heuristic: force the occupancy to 1024 on M1.
     let pipelineDesc = MTLComputePipelineDescriptor()
     pipelineDesc.computeFunction = function
@@ -82,13 +85,13 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
   let pipelineForward = createPipeline(kernel: kernelForward)
   let pipelineBackwardQuery = createPipeline(kernel: kernelBackwardQuery)
   let pipelineBackwardKeyValue = createPipeline(kernel: kernelBackwardKeyValue)
-  
+
   // MARK: - Transpose
-  
+
   func transposeIn(_ input: [Float]) -> [Float] {
     let headDimension = Int(matrixDimensions.head)
     let sequenceDimension = input.count / headDimension
-    
+
     var output = [Float](
       repeating: .zero, count: sequenceDimension * headDimension)
     for n in 0..<sequenceDimension {
@@ -98,14 +101,14 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
         output[outputAddress] = input[inputAddress]
       }
     }
-    
+
     return output
   }
-  
+
   func transposeOut(_ output: [Float]) -> [Float] {
     let headDimension = Int(matrixDimensions.head)
     let sequenceDimension = output.count / headDimension
-    
+
     var input = [Float](
       repeating: .zero, count: sequenceDimension * headDimension)
     for n in 0..<sequenceDimension {
@@ -115,10 +118,10 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
         input[inputAddress] = output[outputAddress]
       }
     }
-    
+
     return input
   }
-  
+
   // Read the matrix inputs.
   var inputQ = network.Q
   var inputK = network.K
@@ -136,9 +139,9 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
   if transposeState.O {
     inputDerivativeO = transposeIn(inputDerivativeO)
   }
-  
+
   // MARK: - Buffers
-  
+
   // Returns a zero-initialized array.
   func createArray(
     _ operand: AttentionOperand
@@ -154,10 +157,10 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
     default:
       fatalError("Unsupported operand.")
     }
-    
+
     return [Float](repeating: .zero, count: size)
   }
-  
+
   // Returns a buffer.
   func createBuffer(
     _ operand: AttentionOperand,
@@ -169,25 +172,25 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
     }
     return MTLContext.global.createBuffer(contents, precision)
   }
-  
+
   // Write the matrix inputs.
   let bufferQ = createBuffer(.Q, contents: inputQ)
   let bufferK = createBuffer(.K, contents: inputK)
   let bufferV = createBuffer(.V, contents: inputV)
   let bufferDerivativeO = createBuffer(.dO, contents: inputDerivativeO)
-  
+
   // Allocate the per-row intermediates.
   let bufferL = createBuffer(.L, contents: createArray(.L))
   let bufferD = createBuffer(.D, contents: createArray(.D))
-  
+
   // Allocate the matrix outputs.
   let bufferO = createBuffer(.O, contents: createArray(.O))
   let bufferDerivativeV = createBuffer(.dV, contents: createArray(.dV))
   let bufferDerivativeK = createBuffer(.dK, contents: createArray(.dK))
   let bufferDerivativeQ = createBuffer(.dQ, contents: createArray(.dQ))
-  
+
   // MARK: - Issuing GPU Work
-  
+
   // - Parameter dispatchCount: Number of times to duplicate the FWD / BWD
   //                            combined pass.
   // - Returns: Latency of the entire command buffer, in seconds.
@@ -198,11 +201,11 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
     let commandQueue = MTLContext.global.commandQueue
     let commandBuffer = commandQueue.makeCommandBuffer()!
     let encoder = commandBuffer.makeComputeCommandEncoder()!
-    
+
     func ceilDivide(_ target: Int, _ granularity: UInt16) -> Int {
       (target + Int(granularity) - 1) / Int(granularity)
     }
-    
+
     // Bind all necessary MTLBuffer arguments before calling this function.
     func dispatch(
       kernel: AttentionKernel,
@@ -212,7 +215,7 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
       encoder.setComputePipelineState(pipeline)
       encoder.setThreadgroupMemoryLength(
         Int(kernel.threadgroupMemoryAllocation), index: 0)
-      
+
       let blockCount = ceilDivide(
         parallelizationDimension, kernel.blockDimensions.parallelization)
       let gridSize = MTLSize(
@@ -226,20 +229,20 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
       encoder.dispatchThreadgroups(
         gridSize, threadsPerThreadgroup: groupSize)
     }
-    
+
     encoder.setBuffer(bufferQ, offset: 0, index: 0)
     encoder.setBuffer(bufferK, offset: 0, index: 1)
     encoder.setBuffer(bufferV, offset: 0, index: 2)
     encoder.setBuffer(bufferO, offset: 0, index: 3)
-    
+
     encoder.setBuffer(bufferL, offset: 0, index: 4)
     encoder.setBuffer(bufferD, offset: 0, index: 5)
-    
+
     encoder.setBuffer(bufferDerivativeO, offset: 0, index: 6)
     encoder.setBuffer(bufferDerivativeV, offset: 0, index: 7)
     encoder.setBuffer(bufferDerivativeK, offset: 0, index: 8)
     encoder.setBuffer(bufferDerivativeQ, offset: 0, index: 9)
-    
+
     for _ in 0..<dispatchCount {
       dispatch(
         kernel: kernelForward,
@@ -254,11 +257,11 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
         pipeline: pipelineBackwardKeyValue,
         along: Int(matrixDimensions.column))
     }
-    
+
     encoder.endEncoding()
     commandBuffer.commit()
     commandBuffer.waitUntilCompleted()
-    
+
     // Determine the time taken.
     let start = commandBuffer.gpuStartTime
     let end = commandBuffer.gpuEndTime
@@ -266,9 +269,9 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
     return latency
   }
   executeCommandBuffer(dispatchCount: 1)
-  
+
   // MARK: - Collecting Results
-  
+
   // Read a buffer.
   func readBuffer(
     _ operand: AttentionOperand,
@@ -278,12 +281,12 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
     guard let precision = memoryPrecisions[operand] else {
       fatalError("Precision of operand \(operand) was not specified.")
     }
-    
+
     var destination = createArray(operand)
     MTLContext.copy(contents, into: &destination, precision: precision)
     return destination
   }
-  
+
   // Read the per-row intermediates.
   var resultL = readBuffer(.L, contents: bufferL)
   var resultD = readBuffer(.D, contents: bufferD)
@@ -293,7 +296,7 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
   for i in resultD.indices {
     resultD[i] /= 1 / Float(matrixDimensions.head).squareRoot()
   }
-  
+
   // Read the matrix outputs.
   var resultO = readBuffer(.O, contents: bufferO)
   var resultDerivativeV = readBuffer(.dV, contents: bufferDerivativeV)
@@ -311,9 +314,9 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
   if transposeState.O {
     resultO = transposeOut(resultO)
   }
-  
+
   // MARK: - Validation
-  
+
   // Query the expected outputs on the reference implementation.
   let O = network.inferenceAttention()
   let L = (0..<Int(matrixDimensions.row)).map(network.createLTerm(rowID:))
@@ -321,38 +324,18 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
   let dV = network.derivativeV()
   let dK = network.derivativeK()
   let dQ = network.derivativeQ()
-  
+
   // This path floods the console a lot. Only activate it when debugging
   // correctness failures. Start by making the O matrix agree on both CPU
   // and GPU. Then, get the remaining operands to match.
-#if false
-  
-  // Displays a matrix with dimensions N * 1.
-  func printVector(_ matrix: [Float]) {
-    let sequenceDimension = matrix.count / 1
-    
-    for n in 0..<min(sequenceDimension, 10) {
-      let matrixValue = matrix[n]
-      var repr = String(format: "%.3f", matrixValue)
-      while repr.count < 8 {
-        repr = " " + repr
-      }
-      print(repr, terminator: " ")
-    }
-    print()
-  }
-  
-  // Displays a matrix with dimensions N * D.
-  //
-  // The entered matrix cannot be transposed.
-  func printMatrix(_ matrix: [Float]) {
-    let sequenceDimension = matrix.count / Int(matrixDimensions.head)
-    let headDimension = Int(matrixDimensions.head)
-    
-    for d in 0..<min(headDimension, 5) {
+  #if false
+
+    // Displays a matrix with dimensions N * 1.
+    func printVector(_ matrix: [Float]) {
+      let sequenceDimension = matrix.count / 1
+
       for n in 0..<min(sequenceDimension, 10) {
-        let matrixAddress = n * headDimension + d
-        let matrixValue = matrix[matrixAddress]
+        let matrixValue = matrix[n]
         var repr = String(format: "%.3f", matrixValue)
         while repr.count < 8 {
           repr = " " + repr
@@ -361,80 +344,101 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
       }
       print()
     }
-  }
-  
-  print()
-  print("Q:")
-  printMatrix(network.Q)
-  
-  print()
-  print("V:")
-  printMatrix(network.V)
-  
-  print()
-  print("O:")
-  printMatrix(O)
-  
-  print()
-  print("O:")
-  printMatrix(resultO)
-  
-  print()
-  print("L:")
-  printVector(L)
-  
-  print()
-  print("L:")
-  printVector(resultL)
-  
-  print()
-  print("D:")
-  printVector(D)
-  
-  print()
-  print("D:")
-  printVector(resultD)
-  
-  print()
-  print("dV:")
-  printMatrix(dV)
-  
-  print()
-  print("dV:")
-  printMatrix(resultDerivativeV)
-  
-  print()
-  print("dK:")
-  printMatrix(dK)
-  
-  print()
-  print("dK:")
-  printMatrix(resultDerivativeK)
-  
-  print()
-  print("dQ:")
-  printMatrix(dQ)
-  
-  print()
-  print("dQ:")
-  printMatrix(resultDerivativeQ)
-#endif
-  
+
+    // Displays a matrix with dimensions N * D.
+    //
+    // The entered matrix cannot be transposed.
+    func printMatrix(_ matrix: [Float]) {
+      let sequenceDimension = matrix.count / Int(matrixDimensions.head)
+      let headDimension = Int(matrixDimensions.head)
+
+      for d in 0..<min(headDimension, 5) {
+        for n in 0..<min(sequenceDimension, 10) {
+          let matrixAddress = n * headDimension + d
+          let matrixValue = matrix[matrixAddress]
+          var repr = String(format: "%.3f", matrixValue)
+          while repr.count < 8 {
+            repr = " " + repr
+          }
+          print(repr, terminator: " ")
+        }
+        print()
+      }
+    }
+
+    print()
+    print("Q:")
+    printMatrix(network.Q)
+
+    print()
+    print("V:")
+    printMatrix(network.V)
+
+    print()
+    print("O:")
+    printMatrix(O)
+
+    print()
+    print("O:")
+    printMatrix(resultO)
+
+    print()
+    print("L:")
+    printVector(L)
+
+    print()
+    print("L:")
+    printVector(resultL)
+
+    print()
+    print("D:")
+    printVector(D)
+
+    print()
+    print("D:")
+    printVector(resultD)
+
+    print()
+    print("dV:")
+    printMatrix(dV)
+
+    print()
+    print("dV:")
+    printMatrix(resultDerivativeV)
+
+    print()
+    print("dK:")
+    printMatrix(dK)
+
+    print()
+    print("dK:")
+    printMatrix(resultDerivativeK)
+
+    print()
+    print("dQ:")
+    printMatrix(dQ)
+
+    print()
+    print("dQ:")
+    printMatrix(resultDerivativeQ)
+  #endif
+
   var errorCount: Int = .zero
   func check(expected: [Float], actual: [Float], tolerance: Float) {
     guard expected.count == actual.count else {
       fatalError("Arrays had different length.")
     }
-    
+
     for i in expected.indices {
       let error = (expected[i] - actual[i]).magnitude
       if error > tolerance || error.isNaN {
         // Don't report errors in this case.
-        if (expected[i].isNaN || expected[i].isInfinite),
-           (actual[i].isNaN || actual[i].isInfinite ) {
+        if expected[i].isNaN || expected[i].isInfinite,
+          actual[i].isNaN || actual[i].isInfinite
+        {
           continue
         }
-        
+
         // Update the error count in the outer scope.
         if errorCount < 10 {
           errorCount += 1
@@ -446,10 +450,9 @@ private func runCorrectnessTest(descriptor: AttentionDescriptor) {
       }
     }
   }
-  
+
   // Check the results.
-  if attentionDesc.lowPrecisionInputs ||
-      attentionDesc.lowPrecisionIntermediates {
+  if attentionDesc.lowPrecisionInputs || attentionDesc.lowPrecisionIntermediates {
     if matrixDimensions.column <= 20 {
       check(expected: O, actual: resultO, tolerance: 5e-2)
       check(expected: L, actual: resultL, tolerance: 1e-2)
